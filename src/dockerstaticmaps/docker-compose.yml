@@ -1,0 +1,82 @@
+# docker-staticmaps v0.11.11 TOS 7 Docker application (#982).
+# Bootcheck GREEN (wave144, hidden_files/scripts-wave144/):
+# 28 PASS / 3 FAIL, the 3 FAILs being only the OSM-path render size
+# (2636-byte solid placeholder: the VM has no direct egress to
+# tile.openstreetmap.org and node fetch ignores the proxy; a local-tile
+# diagnostic rendered real tiles in 187 ms with varied pixels, proving
+# the pipeline). T1/T1r/T2 health+playground+redirect+wget healthcheck
+# all pass, no writes under /opt/app, T3 identity 100:101 confirmed.
+# Official upstream image (mxdcodes/docker-staticmaps on Docker Hub),
+# version-pinned to the v0.11.11 tag for amd64 and arm64 (verified from
+# the Docker Hub API 2026-12-20: amd64 98,104,951 B, arm64 104,132,056 B,
+# amd64 digest sha256:a5826c78ffb2aa9461981c78b3f35d7a04e658337788f68c2ef00447544cf318,
+# arm64 digest sha256:a317700cbbef3b3d2454541fe0f1b60922cfff0d4ea73837edea2244b8d57237,
+# index digest sha256:014b43251b7d380b040248f91eda77786ce99bf861df290b17014efea04f6fe1),
+# not latest. The image is bundled unmodified. docker-staticmaps is
+# AGPL-3.0-or-later licensed (upstream LICENSE bundled verbatim as
+# upstream-LICENSE.txt; GitHub API says NOASSERTION but the LICENSE text
+# itself is the standard AGPL-3.0).
+# It is a self-hosted static-map image API: markers, polygons, circles,
+# polylines and text overlays via a REST API, with an interactive
+# playground at the web root. Basemaps are OpenStreetMap, Esri, Carto
+# and custom tile servers, with an optional hillshade overlay. All in
+# one container, no external DB. See research/terramaster-apps-982.md
+# for the full verification.
+# Non-root (100:101). The stock image already runs as USER appuser
+# (Alpine system user; image passwd measures appuser:x:100:101,
+# i.e. uid 100 / gid 101 — appgroup took 101 because gid 100 is
+# already used in the base image. The bootcheck confirms it with
+# `id appuser`.) No wrapper or custom entrypoint is needed:
+# the stock CMD is `node dist/server.cjs`, run through the base image's
+# `docker-entrypoint.sh` (inherited from node:26-alpine; it only execs
+# "$@" and does no chown/su/privileged-port step). Compose sets no
+# entrypoint, so the effective startup is exactly that stock chain.
+# No volume is mounted: the tile cache is in-memory only (max 500 keys,
+# TTL 3600 s) and logs go to stdout only, so the app writes nothing to
+# disk by design (upstream compose even runs it read_only with tmpfs
+# /tmp). There is no appdata writability (D18) risk at all. The cache
+# vanishes when the container restarts (disclosed in .lang).
+# No API key is set (keyless mode is the upstream default; API key auth
+# is optional). No login, no default password, no account. LAN-only use
+# is disclosed in .lang and Remarks. The demo-cookie HMAC secret is
+# random per process when DEMO_COOKIE_SECRET is unset. No literal
+# secret is placed in this file (F10).
+# The server fetches map tiles from the chosen public tile provider
+# every time a map is rendered (OpenStreetMap / Esri / OpenTopoMap /
+# CARTO; only tile coordinates are sent). User-supplied tile and marker
+# image URLs are fetched with SSRF protection that blocks private
+# addresses. No telemetry and no update checks. TILE_USER_AGENT is left
+# at the upstream default, which identifies the deployment to tile
+# servers as required by the OSM tile usage policy.
+# RATE_LIMIT_MAX=60 / RATE_LIMIT_MS=60000 is the upstream default
+# (per-IP rate limiting). LOG_LEVEL and TILE_CACHE_TTL are stated
+# explicitly at their upstream defaults.
+# The image ships busybox wget, so the healthcheck mirrors the image's
+# own HEALTHCHECK (GET /health on loopback) in the CMD-SHELL form used
+# by other TOS packages.
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: mxdcodes/docker-staticmaps:v0.11.11
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "100:101"
+    ports:
+      - "19597:3000"
+    environment:
+      - LOG_LEVEL=INFO
+      - TILE_CACHE_TTL=3600
+      - RATE_LIMIT_MS=60000
+      - RATE_LIMIT_MAX=60
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 19597
+    protocol: http
